@@ -2,9 +2,10 @@ defmodule Flop.Generators do
   @moduledoc false
   use ExUnitProperties
 
-  alias Flop.Filter
+  alias MyApp.Farm
+  alias MyApp.Fruit
 
-  @dialyzer {:nowarn_function, [filter: 0, pagination_parameters: 1, pet: 0]}
+  @dialyzer {:nowarn_function, [pagination_parameters: 1]}
 
   @order_directions [
     :asc,
@@ -17,84 +18,163 @@ defmodule Flop.Generators do
 
   @whitespace ["\u0020", "\u2000", "\u3000"]
 
-  def pet do
-    gen all name <- string(:alphanumeric, min_length: 2),
-            age <- integer(1..500),
-            species <- string(:alphanumeric, min_length: 2) do
-      %{name: name, age: age, species: species}
+  def filterable_field(schema, kinds, type_groups) do
+    schema
+    |> Flop.schema_option(:filterable)
+    |> Enum.filter(fn field ->
+      %Flop.FieldInfo{ecto_type: ecto_type} =
+        field_info = Flop.Schema.field_info(schema, field)
+
+      kind(field_info) in kinds and type_group(ecto_type) in type_groups
+    end)
+    |> member_of()
+  end
+
+  @scalar_types [
+    :boolean,
+    :date,
+    :decimal,
+    :integer,
+    :naive_datetime,
+    :string,
+    :time
+  ]
+
+  defp kind(%Flop.FieldInfo{extra: %{type: :custom, field_dynamic: {_, _, _}}}),
+    do: :field_dynamic
+
+  defp kind(%Flop.FieldInfo{extra: %{type: type}}), do: type
+
+  defp type_group({:array, :string}), do: :array
+  defp type_group({:map, _}), do: :map
+  defp type_group({:parameterized, {Ecto.Enum, _}}), do: :enum
+  defp type_group(Ecto.UUID), do: :uuid
+  defp type_group(type) when type in [:map | @scalar_types], do: type
+  defp type_group(_), do: :other
+
+  @words ~w(al ali alma bo bob bobby cy cyra)
+  @tags ~w(cat dog fox)
+
+  @values %{
+    boolean: {[true, false], []},
+    date: {[~D[2026-01-01], ~D[2026-01-02], ~D[2026-02-01]], [~D[2025-12-31]]},
+    decimal:
+      {Enum.map(~w(0.25 1.75 2.25 3.75), &Decimal.new/1),
+       Enum.map(~w(0.05 9.95), &Decimal.new/1)},
+    integer: {Enum.to_list(1..10), [0, 11]},
+    naive_datetime:
+      {[
+         ~N[2026-01-01 08:00:00],
+         ~N[2026-01-01 20:30:00],
+         ~N[2026-01-02 08:00:00]
+       ], [~N[2025-12-31 23:59:59]]},
+    string: {@words, ~w(aa zed)},
+    time: {[~T[08:00:00], ~T[12:30:00], ~T[20:15:00]], [~T[00:00:00]]},
+    uuid:
+      {~w(0b4e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b 5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f),
+       ~w(ffffffff-ffff-4fff-bfff-ffffffffffff)}
+  }
+
+  def list_of_fruits(opts) do
+    opts = Keyword.validate!(opts, [:length, null_arrays: true])
+    null_arrays? = opts[:null_arrays]
+    farm = row(Farm, %{}, null_arrays?)
+    farm = if null_arrays?, do: maybe_nil(farm), else: farm
+    overrides = %{farm: farm}
+
+    gen all count <- integer(opts[:length]),
+            fruits <-
+              list_of(row(Fruit, overrides, null_arrays?), length: count) do
+      fruits
     end
   end
 
-  defp moods, do: Ecto.Enum.values(MyApp.Pet, :mood)
+  defp row(schema, overrides, null_arrays?) do
+    keys = schema.__schema__(:primary_key) ++ foreign_keys(schema)
 
-  def filterable_pet_field do
-    member_of(Flop.schema_option(MyApp.Pet, :filterable))
+    (schema.__schema__(:fields) -- keys)
+    |> Map.new(fn field ->
+      type = schema.__schema__(:type, field)
+      {field, column_value(type, schema, field, null_arrays?)}
+    end)
+    |> Map.merge(overrides)
+    |> fixed_map()
+    |> map(&struct(schema, &1))
   end
 
-  def filterable_pet_field(:string) do
-    member_of([:full_name, :name, :owner_name, :pet_and_owner_name, :species])
+  defp foreign_keys(schema) do
+    for name <- schema.__schema__(:associations),
+        %Ecto.Association.BelongsTo{owner_key: key} <-
+          [schema.__schema__(:association, name)],
+        do: key
   end
 
-  def filterable_pet_field(:integer) do
-    member_of([:age, :owner_age])
+  defp column_value(:map, _, _, _), do: map_value()
+  defp column_value({:map, _}, _, _, _), do: map_value()
+  defp column_value({:array, :string}, _, _, true), do: maybe_nil(tag_list())
+  defp column_value({:array, :string}, _, _, false), do: tag_list()
+
+  defp column_value({:parameterized, {Ecto.Enum, _}}, schema, field, _),
+    do: maybe_nil(member_of(Ecto.Enum.values(schema, field)))
+
+  defp column_value(type, schema, field, _) do
+    case @values[type_group(type)] do
+      {data, _outside_data} ->
+        maybe_nil(member_of(data))
+
+      nil ->
+        raise ArgumentError,
+              "no generator for #{inspect(schema)}.#{field} of type " <>
+                inspect(type)
+    end
   end
 
-  def uniq_list_of_strings(len) do
-    uniq_list_of(string(:alphanumeric, min_length: 2), length: len)
+  defp map_value, do: member_of([nil, %{}, %{"a" => "b"}])
+
+  def filter_value(schema, field) do
+    %Flop.FieldInfo{ecto_type: ecto_type} =
+      Flop.Schema.field_info(schema, field)
+
+    case {type_group(ecto_type), @values[type_group(ecto_type)]} do
+      {:array, _} ->
+        member_of(@tags)
+
+      {:enum, _} ->
+        member_of(Ecto.Enum.values(schema, field))
+
+      {_, {data, []}} ->
+        member_of(data)
+
+      {_, {data, outside_data}} ->
+        frequency([{4, member_of(data)}, {1, member_of(outside_data)}])
+
+      {type_group, nil} ->
+        raise ArgumentError,
+              "no filter value for #{inspect(schema)}.#{field} of type " <>
+                "group #{inspect(type_group)}"
+    end
   end
 
-  def uniq_list_of_pets(opts) do
-    length_range = Keyword.fetch!(opts, :length)
+  def random_case(generator), do: bind(generator, &mixed_case/1)
 
-    gen all length <- integer(length_range),
-            names <- uniq_list_of_strings(length),
-            family_names <- uniq_list_of_strings(length),
-            given_names <- uniq_list_of_strings(length),
-            owners <- uniq_list_of_owners(length),
-            ages <- uniq_list_of(integer(1..500), length: length),
-            species <- uniq_list_of_strings(length),
-            moods <-
-              list_of(one_of([member_of(moods()), constant(nil)]),
-                length: length
-              ),
-            with_owners <- list_of(boolean(), length: length) do
-      [
-        names,
-        ages,
-        species,
-        family_names,
-        given_names,
-        owners,
-        moods,
-        with_owners
-      ]
-      |> Enum.zip()
-      |> Enum.map(fn {name, age, species, family_name, given_name, owner, mood,
-                      with_owner} ->
-        %MyApp.Pet{
-          name: name,
-          age: age,
-          species: species,
-          family_name: family_name,
-          given_name: given_name,
-          mood: mood,
-          owner: if(with_owner, do: owner)
-        }
+  defp mixed_case(values) when is_list(values),
+    do: values |> Enum.map(&mixed_case/1) |> fixed_list()
+
+  defp mixed_case(value) do
+    graphemes = String.graphemes(value)
+
+    gen all upcase <- list_of(boolean(), length: length(graphemes)) do
+      graphemes
+      |> Enum.zip(upcase)
+      |> Enum.map_join(fn
+        {grapheme, true} -> String.upcase(grapheme)
+        {grapheme, false} -> grapheme
       end)
     end
   end
 
-  def uniq_list_of_owners(len) do
-    gen all names <- uniq_list_of_strings(len),
-            ages <- uniq_list_of(integer(1..500), length: len),
-            emails <- uniq_list_of_strings(len) do
-      [names, ages, emails]
-      |> Enum.zip()
-      |> Enum.map(fn {name, age, email} ->
-        %MyApp.Owner{name: name, age: age, email: email}
-      end)
-    end
-  end
+  defp tag_list, do: list_of(member_of(@tags), max_length: 3)
+  defp maybe_nil(generator), do: frequency([{1, constant(nil)}, {4, generator}])
 
   def pagination_parameters(type) when type in [:offset, :page] do
     gen all val_1 <- positive_integer(),
@@ -118,70 +198,21 @@ defmodule Flop.Generators do
     end
   end
 
-  def filter do
-    gen all field <- member_of([:age, :name, :owner_name]),
-            value <- value_by_field(field),
-            op <- operator_by_type(value) do
-      %Filter{field: field, op: op, value: value}
+  def cursor_fields(%{__struct__: module}) do
+    sortable = Flop.schema_option(module, :sortable)
+
+    gen all sort_keys <- list_of(integer(), length: length(sortable)),
+            count <- integer(1..length(sortable)) do
+      sortable
+      |> Enum.zip(sort_keys)
+      |> Enum.sort_by(fn {_field, key} -> key end)
+      |> Enum.take(count)
+      |> Enum.map(fn {field, _key} -> field end)
     end
   end
 
-  def value_by_field(:age), do: integer()
-
-  def value_by_field(:name),
-    do: string(:alphanumeric, min_length: 1)
-
-  def value_by_field(:owner_age), do: integer()
-
-  def value_by_field(:owner_name),
-    do: string(:alphanumeric, min_length: 1)
-
-  def compare_value_by_field(:age), do: integer(1..30)
-
-  def compare_value_by_field(:name),
-    do: string(?a..?z, min_length: 1, max_length: 3)
-
-  def compare_value_by_field(:owner_age), do: integer(1..100)
-
-  defp operator_by_type(a) when is_binary(a),
-    do:
-      member_of([
-        :==,
-        :!=,
-        :=~,
-        :<=,
-        :<,
-        :>=,
-        :>,
-        :like,
-        :not_like,
-        :like_and,
-        :like_or,
-        :ilike,
-        :not_ilike,
-        :ilike_and,
-        :ilike_or
-      ])
-
-  defp operator_by_type(a) when is_number(a),
-    do: member_of([:==, :!=, :<=, :<, :>=, :>])
-
-  def cursor_fields(%{__struct__: module}) do
-    module
-    |> Flop.schema_option(:sortable)
-    |> Enum.shuffle()
-    |> constant()
-  end
-
-  def order_directions(%{__struct__: module}) do
-    field_count =
-      module
-      |> Flop.schema_option(:sortable)
-      |> length()
-
-    @order_directions
-    |> member_of()
-    |> list_of(length: field_count)
+  def order_directions(fields) do
+    list_of(member_of(@order_directions), length: length(fields))
   end
 
   @doc """

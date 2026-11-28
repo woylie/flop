@@ -22,15 +22,35 @@ defmodule Flop.Repo.SQLite.Migration do
       add(:tags, {:array, :string})
     end
 
+    create table(:farms) do
+      add(:name, :string)
+      add(:acreage, :integer)
+      add(:tags, {:array, :string})
+      add(:attributes, :map)
+      add(:extra, {:map, :string})
+    end
+
     create table(:fruits, primary_key: false) do
       add(:id, :binary_id, primary_key: true)
       add(:family, :string)
       add(:name, :string)
       add(:attributes, :map)
       add(:extra, {:map, :string})
-      add(:references, {:array, :binary_id})
-      add(:image, :binary)
-      add(:owner_id, references(:owners))
+      add(:farm_id, references(:farms))
+      add(:variety, :string)
+      add(:seed_count, :integer)
+      add(:ripeness, :string)
+      add(:tags, {:array, :string})
+      add(:harvested_on, :date)
+      add(:picked_at, :naive_datetime)
+      add(:delivery_time, :time)
+      add(:organic, :boolean)
+      add(:weight, :decimal)
+      add(:batch_id, :binary_id)
+    end
+
+    create table(:binary_id_arrays) do
+      add(:ids, {:array, :binary_id})
     end
 
     create table(:events) do

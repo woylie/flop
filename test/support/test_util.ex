@@ -19,12 +19,17 @@ defmodule Flop.TestUtil do
   Takes a list of items and applies filter operators on the list using
   `Enum.filter/2`.
 
-  The function supports regular fields, join fields and compound fields. The
-  associations need to be preloaded if join fields are used.
+  The function supports normal, join, compound and custom fields. The
+  associations need to be preloaded if join fields are used. Custom fields need
+  a `path`.
+
+  Pass the Ecto adapter to match the case sensitivity of the like operators on
+  MySQL and SQLite.
   """
   def filter_items(items, field, op, value \\ nil, ecto_adapter \\ nil)
 
   def filter_items([], _, _, _, _), do: []
+  def filter_items(items, _, :not_in, [], _), do: items
 
   def filter_items(
         [struct | _] = items,
@@ -35,20 +40,12 @@ defmodule Flop.TestUtil do
       )
       when is_atom(field) do
     case Flop.Schema.field_info(struct.__struct__, field) do
-      %FieldInfo{ecto_type: ecto_type, extra: %{type: :join}} = field_info
-      when not is_nil(ecto_type) ->
-        filter_func = matches?(op, value, ecto_adapter)
-
-        Enum.filter(items, fn item ->
-          item |> get_field(field_info) |> filter_func.()
-        end)
-
       %FieldInfo{extra: %{type: type}} = field_info
-      when type in [:normal, :join] ->
-        filter_func = matches?(op, value, ecto_adapter)
+      when type in [:normal, :join, :custom] ->
+        filter_fun = match_fun(op, value, ecto_adapter)
 
         Enum.filter(items, fn item ->
-          item |> get_field(field_info) |> filter_func.()
+          matches?(op, filter_fun, get_field(item, field_info))
         end)
 
       %FieldInfo{extra: %{type: :compound, fields: fields}} ->
@@ -75,17 +72,23 @@ defmodule Flop.TestUtil do
     true
   end
 
-  defp apply_filter_to_compound_fields(pet, fields, :empty, value, ecto_adapter) do
-    filter_func = matches?(:empty, value, ecto_adapter)
+  defp apply_filter_to_compound_fields(
+         item,
+         fields,
+         :empty,
+         value,
+         ecto_adapter
+       ) do
+    filter_fun = match_fun(:empty, value, ecto_adapter)
 
     Enum.all?(fields, fn field ->
-      field_info = Flop.Schema.field_info(Pet, field)
-      pet |> get_field(field_info) |> filter_func.()
+      field_info = Flop.Schema.field_info(item.__struct__, field)
+      matches?(:empty, filter_fun, get_field(item, field_info))
     end)
   end
 
   defp apply_filter_to_compound_fields(
-         pet,
+         item,
          fields,
          :like_and,
          value,
@@ -94,17 +97,17 @@ defmodule Flop.TestUtil do
     value = if is_binary(value), do: String.split(value), else: value
 
     Enum.all?(value, fn substring ->
-      filter_func = matches?(:like, substring, ecto_adapter)
+      filter_fun = match_fun(:like, substring, ecto_adapter)
 
       Enum.any?(fields, fn field ->
-        field_info = Flop.Schema.field_info(Pet, field)
-        pet |> get_field(field_info) |> filter_func.()
+        field_info = Flop.Schema.field_info(item.__struct__, field)
+        matches?(:like, filter_fun, get_field(item, field_info))
       end)
     end)
   end
 
   defp apply_filter_to_compound_fields(
-         pet,
+         item,
          fields,
          :ilike_and,
          value,
@@ -113,17 +116,17 @@ defmodule Flop.TestUtil do
     value = if is_binary(value), do: String.split(value), else: value
 
     Enum.all?(value, fn substring ->
-      filter_func = matches?(:ilike, substring, ecto_adapter)
+      filter_fun = match_fun(:ilike, substring, ecto_adapter)
 
       Enum.any?(fields, fn field ->
-        field_info = Flop.Schema.field_info(Pet, field)
-        pet |> get_field(field_info) |> filter_func.()
+        field_info = Flop.Schema.field_info(item.__struct__, field)
+        matches?(:ilike, filter_fun, get_field(item, field_info))
       end)
     end)
   end
 
   defp apply_filter_to_compound_fields(
-         pet,
+         item,
          fields,
          :like_or,
          value,
@@ -132,17 +135,17 @@ defmodule Flop.TestUtil do
     value = if is_binary(value), do: String.split(value), else: value
 
     Enum.any?(value, fn substring ->
-      filter_func = matches?(:like, substring, ecto_adapter)
+      filter_fun = match_fun(:like, substring, ecto_adapter)
 
       Enum.any?(fields, fn field ->
-        field_info = Flop.Schema.field_info(Pet, field)
-        pet |> get_field(field_info) |> filter_func.()
+        field_info = Flop.Schema.field_info(item.__struct__, field)
+        matches?(:like, filter_fun, get_field(item, field_info))
       end)
     end)
   end
 
   defp apply_filter_to_compound_fields(
-         pet,
+         item,
          fields,
          :ilike_or,
          value,
@@ -151,159 +154,164 @@ defmodule Flop.TestUtil do
     value = if is_binary(value), do: String.split(value), else: value
 
     Enum.any?(value, fn substring ->
-      filter_func = matches?(:ilike, substring, ecto_adapter)
+      filter_fun = match_fun(:ilike, substring, ecto_adapter)
 
       Enum.any?(fields, fn field ->
-        field_info = Flop.Schema.field_info(Pet, field)
-        pet |> get_field(field_info) |> filter_func.()
+        field_info = Flop.Schema.field_info(item.__struct__, field)
+        matches?(:ilike, filter_fun, get_field(item, field_info))
       end)
     end)
   end
 
-  defp apply_filter_to_compound_fields(pet, fields, op, value, ecto_adapter) do
-    filter_func = matches?(op, value, ecto_adapter)
+  defp apply_filter_to_compound_fields(item, fields, op, value, ecto_adapter) do
+    filter_fun = match_fun(op, value, ecto_adapter)
 
     Enum.any?(fields, fn field ->
-      field_info = Flop.Schema.field_info(Pet, field)
-      pet |> get_field(field_info) |> filter_func.()
+      field_info = Flop.Schema.field_info(item.__struct__, field)
+      matches?(op, filter_fun, get_field(item, field_info))
     end)
   end
 
   defp get_field(pet, %FieldInfo{extra: %{type: :normal, field: field}}),
     do: Map.fetch!(pet, field)
 
-  defp get_field(pet, %FieldInfo{extra: %{type: :join, path: [a, b]}}),
-    do: pet |> Map.fetch!(a) |> Map.fetch!(b)
+  defp get_field(item, %FieldInfo{extra: %{type: :custom, path: [field]}}),
+    do: Map.fetch!(item, field)
+
+  defp get_field(pet, %FieldInfo{extra: %{type: type, path: [a, b]}})
+       when type in [:join, :custom] do
+    case Map.fetch!(pet, a) do
+      nil -> nil
+      assoc -> Map.fetch!(assoc, b)
+    end
+  end
+
+  defp matches?(op, _filter_fun, nil) when op not in [:empty, :not_empty],
+    do: false
+
+  defp matches?(_op, filter_fun, value), do: filter_fun.(value)
 
   @case_insensitive_like [:mysql, :sqlite]
 
-  defp matches?(:==, v, _), do: &(&1 == v)
-  defp matches?(:!=, v, _), do: &(&1 != v)
-  defp matches?(:empty, _, _), do: &empty?(&1)
-  defp matches?(:not_empty, _, _), do: &(!empty?(&1))
-  defp matches?(:<=, v, _), do: &(&1 <= v)
-  defp matches?(:<, v, _), do: &(&1 < v)
-  defp matches?(:>, v, _), do: &(&1 > v)
-  defp matches?(:>=, v, _), do: &(&1 >= v)
-  defp matches?(:in, v, _), do: &(&1 in v)
-  defp matches?(:not_in, v, _), do: &(&1 not in v)
-  defp matches?(:contains, v, _), do: &(v in &1)
-  defp matches?(:not_contains, v, _), do: &(v not in &1)
+  defp match_fun(:==, v, _), do: &(&1 == v)
+  defp match_fun(:!=, v, _), do: &(&1 != v)
+  defp match_fun(:empty, _, _), do: &empty?(&1)
+  defp match_fun(:not_empty, _, _), do: &(!empty?(&1))
+  defp match_fun(:<=, v, _), do: &(compare(&1, v) in [:lt, :eq])
+  defp match_fun(:<, v, _), do: &(compare(&1, v) == :lt)
+  defp match_fun(:>, v, _), do: &(compare(&1, v) == :gt)
+  defp match_fun(:>=, v, _), do: &(compare(&1, v) in [:gt, :eq])
+  defp match_fun(:in, v, _), do: &(&1 in v)
+  defp match_fun(:not_in, v, _), do: &(&1 not in v)
+  defp match_fun(:contains, v, _), do: &(v in &1)
+  defp match_fun(:not_contains, v, _), do: &(v not in &1)
 
-  defp matches?(:like, v, adapter) when adapter in @case_insensitive_like do
+  defp match_fun(:like, v, adapter) when adapter in @case_insensitive_like do
     v = String.downcase(v)
     &(String.downcase(&1) =~ v)
   end
 
-  defp matches?(:like, v, _), do: &(&1 =~ v)
+  defp match_fun(:like, v, _), do: &(&1 =~ v)
 
-  defp matches?(:not_like, v, adapter)
+  defp match_fun(:not_like, v, adapter)
        when adapter in @case_insensitive_like do
     v = String.downcase(v)
     &(String.downcase(&1) =~ v == false)
   end
 
-  defp matches?(:not_like, v, _), do: &(&1 =~ v == false)
-  defp matches?(:=~, v, ecto_adapter), do: matches?(:ilike, v, ecto_adapter)
+  defp match_fun(:not_like, v, _), do: &(&1 =~ v == false)
+  defp match_fun(:=~, v, ecto_adapter), do: match_fun(:ilike, v, ecto_adapter)
 
-  defp matches?(:ilike, v, _) do
+  defp match_fun(:ilike, v, _) do
     v = String.downcase(v)
     &(String.downcase(&1) =~ v)
   end
 
-  defp matches?(:not_ilike, v, _) do
+  defp match_fun(:not_ilike, v, _) do
     v = String.downcase(v)
     &(String.downcase(&1) =~ v == false)
   end
 
-  defp matches?(:like_and, v, adapter)
+  defp match_fun(:like_and, v, adapter)
        when adapter in @case_insensitive_like and is_binary(v) do
     values = v |> String.downcase() |> String.split()
     &Enum.all?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:like_and, v, adapter)
+  defp match_fun(:like_and, v, adapter)
        when adapter in @case_insensitive_like do
     values = Enum.map(v, &String.downcase/1)
     &Enum.all?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:like_and, v, _) when is_binary(v) do
+  defp match_fun(:like_and, v, _) when is_binary(v) do
     values = String.split(v)
     &Enum.all?(values, fn v -> &1 =~ v end)
   end
 
-  defp matches?(:like_and, v, _), do: &Enum.all?(v, fn v -> &1 =~ v end)
+  defp match_fun(:like_and, v, _), do: &Enum.all?(v, fn v -> &1 =~ v end)
 
-  defp matches?(:like_or, v, adapter)
+  defp match_fun(:like_or, v, adapter)
        when adapter in @case_insensitive_like and is_binary(v) do
     values = v |> String.downcase() |> String.split()
     &Enum.any?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:like_or, v, adapter)
+  defp match_fun(:like_or, v, adapter)
        when adapter in @case_insensitive_like do
     values = Enum.map(v, &String.downcase/1)
     &Enum.any?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:like_or, v, _) when is_binary(v) do
+  defp match_fun(:like_or, v, _) when is_binary(v) do
     values = String.split(v)
     &Enum.any?(values, fn v -> &1 =~ v end)
   end
 
-  defp matches?(:like_or, v, _), do: &Enum.any?(v, fn v -> &1 =~ v end)
+  defp match_fun(:like_or, v, _), do: &Enum.any?(v, fn v -> &1 =~ v end)
 
-  defp matches?(:ilike_and, v, _) when is_binary(v) do
+  defp match_fun(:ilike_and, v, _) when is_binary(v) do
     values = v |> String.downcase() |> String.split()
     &Enum.all?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:ilike_and, v, _) do
+  defp match_fun(:ilike_and, v, _) do
     values = Enum.map(v, &String.downcase/1)
     &Enum.all?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:ilike_or, v, _) when is_binary(v) do
+  defp match_fun(:ilike_or, v, _) when is_binary(v) do
     values = v |> String.downcase() |> String.split()
     &Enum.any?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:ilike_or, v, _) do
+  defp match_fun(:ilike_or, v, _) do
     values = Enum.map(v, &String.downcase/1)
     &Enum.any?(values, fn v -> String.downcase(&1) =~ v end)
   end
 
-  defp matches?(:starts_with, v, _) do
+  defp match_fun(:starts_with, v, _) do
     v = String.downcase(v)
     &String.starts_with?(String.downcase(&1), v)
   end
 
-  defp matches?(:ends_with, v, _) do
+  defp match_fun(:ends_with, v, _) do
     v = String.downcase(v)
     &String.ends_with?(String.downcase(&1), v)
   end
+
+  defp compare(%module{} = a, %module{} = b), do: module.compare(a, b)
+  defp compare(a, b) when a < b, do: :lt
+  defp compare(a, b) when a > b, do: :gt
+  defp compare(_, _), do: :eq
 
   defp empty?(nil), do: true
   defp empty?([]), do: true
   defp empty?(map) when map == %{}, do: true
   defp empty?(_), do: false
 
-  @doc """
-  Inserts a list of items using `Flop.Factory` and sorts the list by `:id`
-  field.
-  """
-  def insert_list_and_sort(count, factory, args \\ []) do
-    count |> insert_list(factory, args) |> Enum.sort_by(& &1.id)
-  end
-
-  @doc """
-  Query that returns all pets with owners joined and preloaded.
-  """
-  def pets_with_owners_query do
-    Pet
-    |> join(:left, [p], o in assoc(p, :owner), as: :owner)
-    |> preload(:owner)
+  def insert_and_sort(items) do
+    items |> Enum.map(&insert/1) |> Enum.sort_by(& &1.id)
   end
 
   @doc """
@@ -328,11 +336,17 @@ defmodule Flop.TestUtil do
     Flop.all(q, flop, opts)
   end
 
+  def fruits_with_farms_query do
+    Fruit
+    |> join(:left, [f], farm in assoc(f, :farm), as: :farm)
+    |> preload(:farm)
+  end
+
   @doc """
-  Queries all fruits using `Flop.all`. Preloads the owners and sorts by
+  Queries all fruits using `Flop.all`. Preloads the farms and sorts by
   Fruit ID.
   """
-  def query_fruits_with_owners(params, opts \\ []) do
+  def query_fruits_with_farms(params, opts \\ []) do
     flop_opts = [
       for: Fruit,
       max_limit: 999_999_999,
@@ -344,8 +358,8 @@ defmodule Flop.TestUtil do
 
     q =
       Fruit
-      |> join(:left, [f], o in assoc(f, :owner), as: :owner)
-      |> preload(:owner)
+      |> join(:left, [f], farm in assoc(f, :farm), as: :farm)
+      |> preload(:farm)
 
     opts = Keyword.merge(flop_opts, Keyword.take(opts, [:extra_opts]))
     Flop.all(q, flop, opts)

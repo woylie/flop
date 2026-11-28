@@ -9,22 +9,8 @@ defmodule MyApp.Pet do
   alias MyApp.Owner
 
   @flop_options [
-    filterable: [
-      :id,
-      :age,
-      :full_name,
-      :mood,
-      :name,
-      :owner_age,
-      :owner_name,
-      :owner_tags,
-      :pet_and_owner_name,
-      :species,
-      :tags,
-      :custom,
-      :reverse_name
-    ],
-    sortable: [:name, :age, :mood, :owner_name, :owner_age],
+    filterable: [],
+    sortable: [:name, :age],
     max_limit: 1000,
     adapter_opts: [
       compound_fields: [
@@ -42,19 +28,9 @@ defmodule MyApp.Pet do
           field: :name,
           path: [:owner, :name],
           ecto_type: :string
-        ],
-        owner_tags: [
-          binding: :owner,
-          field: :tags,
-          ecto_type: {:array, :string}
         ]
       ],
       custom_fields: [
-        custom: [
-          filter: {__MODULE__, :test_custom_filter, [some: :options]},
-          operators: [:==],
-          ecto_type: :string
-        ],
         reverse_name: [
           filter: {__MODULE__, :reverse_name_filter, []},
           ecto_type: :string
@@ -76,58 +52,8 @@ defmodule MyApp.Pet do
     belongs_to :owner, Owner
   end
 
-  def test_custom_filter(query, %Flop.Filter{value: value} = filter, opts) do
-    :options = Keyword.fetch!(opts, :some)
-    send(self(), {:filter, {filter, opts}})
-
-    if value == "some_value" do
-      where(query, false)
-    else
-      query
-    end
-  end
-
   def reverse_name_filter(query, %Flop.Filter{value: value}, _) do
     reversed = value
     where(query, [p], p.name == ^reversed)
   end
-
-  def get_field(%__MODULE__{owner: %Owner{age: age}}, :owner_age), do: age
-  def get_field(%__MODULE__{owner: nil}, :owner_age), do: nil
-  def get_field(%__MODULE__{owner: %Owner{name: name}}, :owner_name), do: name
-  def get_field(%__MODULE__{owner: nil}, :owner_name), do: nil
-  def get_field(%__MODULE__{owner: %Owner{tags: tags}}, :owner_tags), do: tags
-  def get_field(%__MODULE__{owner: nil}, :owner_tags), do: nil
-
-  def get_field(%__MODULE__{} = pet, field)
-      when field in [:name, :age, :mood, :species, :tags],
-      do: Map.get(pet, field)
-
-  def get_field(%__MODULE__{} = pet, field)
-      when field in [:full_name, :pet_and_owner_name],
-      do: random_value_for_compound_field(pet, field)
-
-  def random_value_for_compound_field(
-        %__MODULE__{family_name: family_name, given_name: given_name},
-        :full_name
-      ),
-      do: Enum.random([family_name, given_name])
-
-  def random_value_for_compound_field(
-        %__MODULE__{name: name, owner: %Owner{name: owner_name}},
-        :pet_and_owner_name
-      ),
-      do: Enum.random([name, owner_name])
-
-  def concatenated_value_for_compound_field(
-        %__MODULE__{family_name: family_name, given_name: given_name},
-        :full_name
-      ),
-      do: family_name <> " " <> given_name
-
-  def concatenated_value_for_compound_field(
-        %__MODULE__{name: name, owner: %Owner{name: owner_name}},
-        :pet_and_owner_name
-      ),
-      do: name <> " " <> owner_name
 end

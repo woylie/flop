@@ -70,7 +70,7 @@ defmodule Flop.Schema do
       [
         order_by: [
           {"has an invalid entry",
-           [validation: :subset, enum: [:name, :age, :mood, :owner_name, :owner_age]]}
+           [validation: :subset, enum: [:name, :age]]}
         ]
       ]
 

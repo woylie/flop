@@ -133,19 +133,22 @@ defmodule FlopTest do
                Flop.validate(
                  %{
                    limit: -1,
-                   filters: [%{field: :name}, %{field: :age, op: "approx"}]
+                   filters: [
+                     %{field: :name},
+                     %{field: :seed_count, op: "approx"}
+                   ]
                  },
-                 for: Pet
+                 for: Fruit
                )
 
       assert meta.flop == %Flop{}
-      assert meta.schema == Pet
+      assert meta.schema == Fruit
 
       assert meta.params == %{
                "limit" => -1,
                "filters" => [
                  %{"field" => :name},
-                 %{"field" => :age, "op" => "approx"}
+                 %{"field" => :seed_count, "op" => "approx"}
                ]
              }
 
@@ -173,15 +176,17 @@ defmodule FlopTest do
     test "returns error if operator is not allowed for field" do
       assert {:error, %Meta{} = meta} =
                Flop.validate(
-                 %{filters: [%{field: :age, op: "=~", value: 20}]},
-                 for: Pet
+                 %{filters: [%{field: :seed_count, op: "=~", value: 20}]},
+                 for: Fruit
                )
 
       assert meta.flop == %Flop{}
-      assert meta.schema == Pet
+      assert meta.schema == Fruit
 
       assert meta.params == %{
-               "filters" => [%{"field" => :age, "op" => "=~", "value" => 20}]
+               "filters" => [
+                 %{"field" => :seed_count, "op" => "=~", "value" => 20}
+               ]
              }
 
       assert [
@@ -680,9 +685,9 @@ defmodule FlopTest do
           Flop.validate!(
             %{
               limit: -1,
-              filters: [%{field: :age, op: :==, value: "secret-value"}]
+              filters: [%{field: :seed_count, op: :==, value: "secret-value"}]
             },
-            for: Pet
+            for: Fruit
           )
         end
 
@@ -929,20 +934,27 @@ defmodule FlopTest do
   describe "narrowing sortable and filterable at the call site" do
     test "restricts an endpoint to a subset of the schema" do
       assert {:ok, _} =
-               Flop.validate(%{order_by: [:name]}, for: Pet, sortable: [:name])
+               Flop.validate(%{order_by: [:name]},
+                 for: Fruit,
+                 sortable: [:name]
+               )
 
       assert {:error, _} =
-               Flop.validate(%{order_by: [:age]}, for: Pet, sortable: [:name])
+               Flop.validate(%{order_by: [:seed_count]},
+                 for: Fruit,
+                 sortable: [:name]
+               )
 
       assert {:ok, _} =
                Flop.validate(%{filters: [%{field: :name, op: :==, value: "a"}]},
-                 for: Pet,
+                 for: Fruit,
                  filterable: [:name]
                )
 
       assert {:error, _} =
-               Flop.validate(%{filters: [%{field: :age, op: :==, value: 1}]},
-                 for: Pet,
+               Flop.validate(
+                 %{filters: [%{field: :seed_count, op: :==, value: 1}]},
+                 for: Fruit,
                  filterable: [:name]
                )
     end

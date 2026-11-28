@@ -107,7 +107,6 @@ defmodule Flop.Factory do
   def fruit_factory do
     %Fruit{
       family: build(:fruit_family),
-      image: build(:name),
       name: build(:name)
     }
   end
@@ -144,22 +143,8 @@ defmodule Flop.Factory do
     }
   end
 
-  def pet_downcase_factory do
-    Map.update!(build(:pet), :name, &String.downcase/1)
-  end
-
   def fruit_family_factory(_) do
     sequence(:fruit_family, @family)
-  end
-
-  def email_factory(_) do
-    prefix =
-      :name
-      |> build()
-      |> String.downcase()
-      |> String.replace(" ", "@")
-
-    prefix <> ".com"
   end
 
   def name_factory(_) do

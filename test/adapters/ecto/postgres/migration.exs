@@ -27,15 +27,31 @@ defmodule Flop.Repo.Postgres.Migration do
       add(:tags, {:array, :string})
     end
 
+    create table(:farms) do
+      add(:name, :string)
+      add(:acreage, :integer)
+      add(:tags, {:array, :string})
+      add(:attributes, :map)
+      add(:extra, {:map, :string})
+    end
+
     create table(:fruits, primary_key: false) do
       add(:id, :binary_id, primary_key: true)
       add(:family, :string)
       add(:name, :string)
       add(:attributes, :map)
       add(:extra, {:map, :string})
-      add(:references, {:array, :binary_id})
-      add(:image, :binary)
-      add(:owner_id, references(:owners))
+      add(:farm_id, references(:farms))
+      add(:variety, :string)
+      add(:seed_count, :integer)
+      add(:ripeness, :string)
+      add(:tags, {:array, :string})
+      add(:harvested_on, :date)
+      add(:picked_at, :naive_datetime)
+      add(:delivery_time, :time)
+      add(:organic, :boolean)
+      add(:weight, :decimal)
+      add(:batch_id, :uuid)
     end
 
     create table(:walking_distances) do
@@ -45,6 +61,10 @@ defmodule Flop.Repo.Postgres.Migration do
     # create pets table in other schema
 
     execute("CREATE SCHEMA other_schema;", "DROP SCHEMA other_schema;")
+
+    create table(:binary_id_arrays) do
+      add(:ids, {:array, :binary_id})
+    end
 
     create table(:events) do
       add(:occurred_on, :date)

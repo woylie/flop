@@ -9,10 +9,21 @@ defmodule MyApp.CustomFieldPet do
   alias MyApp.Owner
 
   @flop_options [
-    filterable: [:age_score, :name_lower, :tag_list, :owner_age_score],
+    filterable: [
+      :age_score,
+      :name_lower,
+      :tag_list,
+      :owner_age_score,
+      :filter_callback
+    ],
     sortable: [:age_score, :owner_age_score],
     adapter_opts: [
       custom_fields: [
+        filter_callback: [
+          filter: {__MODULE__, :filter_callback, [some: :options]},
+          operators: [:==],
+          ecto_type: :string
+        ],
         age_score: [
           field_dynamic:
             {__MODULE__, :age_score_dynamic,
@@ -44,6 +55,17 @@ defmodule MyApp.CustomFieldPet do
     field :age_score, :integer, virtual: true
     field :owner_age, :integer, virtual: true
     belongs_to :owner, Owner
+  end
+
+  def filter_callback(query, %Flop.Filter{value: value} = filter, opts) do
+    :options = Keyword.fetch!(opts, :some)
+    send(self(), {:filter, {filter, opts}})
+
+    if value == "some_value" do
+      where(query, false)
+    else
+      query
+    end
   end
 
   def age_score_dynamic(opts) do
