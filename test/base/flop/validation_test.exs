@@ -8,6 +8,7 @@ defmodule Flop.ValidationTest do
 
   alias Flop.Cursor
   alias Flop.Validation
+  alias MyApp.CustomFieldPet
   alias MyApp.Fruit
   alias MyApp.Owner
   alias MyApp.Pet
@@ -29,7 +30,7 @@ defmodule Flop.ValidationTest do
     use Flop.Schema
 
     @flop_options [
-      filterable: [],
+      filterable: [:id],
       sortable: [:name, :full_name, :thing_count],
       adapter_opts: [
         compound_fields: [full_name: [:family_name, :given_name]],
@@ -556,34 +557,34 @@ defmodule Flop.ValidationTest do
 
     test "validates after cursor value types against the schema" do
       # incompatible value type for an integer field
-      cursor = Cursor.encode(%{age: "not-an-int"})
-      params = %{first: 2, after: cursor, order_by: [:age]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      cursor = Cursor.encode(%{seed_count: "not-an-int"})
+      params = %{first: 2, after: cursor, order_by: [:seed_count]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert errors_on(changeset)[:after] == ["is invalid"]
 
       # castable values are normalized
-      cursor = Cursor.encode(%{age: "4"})
-      params = %{first: 2, after: cursor, order_by: [:age]}
+      cursor = Cursor.encode(%{seed_count: "4"})
+      params = %{first: 2, after: cursor, order_by: [:seed_count]}
 
-      assert {:ok, %Flop{decoded_cursor: %{age: 4}}} =
-               validate(params, for: Pet)
+      assert {:ok, %Flop{decoded_cursor: %{seed_count: 4}}} =
+               validate(params, for: Fruit)
 
       # nil values are allowed (nullable order fields)
-      cursor = Cursor.encode(%{age: nil})
-      params = %{first: 2, after: cursor, order_by: [:age]}
+      cursor = Cursor.encode(%{seed_count: nil})
+      params = %{first: 2, after: cursor, order_by: [:seed_count]}
 
-      assert {:ok, %Flop{decoded_cursor: %{age: nil}}} =
-               validate(params, for: Pet)
+      assert {:ok, %Flop{decoded_cursor: %{seed_count: nil}}} =
+               validate(params, for: Fruit)
 
       # join fields with an ecto_type are cast
-      cursor = Cursor.encode(%{owner_name: 99})
-      params = %{first: 2, after: cursor, order_by: [:owner_name]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      cursor = Cursor.encode(%{farm_name: 99})
+      params = %{first: 2, after: cursor, order_by: [:farm_name]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert errors_on(changeset)[:after] == ["is invalid"]
 
       # without a schema, values are not cast
-      cursor = Cursor.encode(%{age: "not-an-int"})
-      params = %{first: 2, after: cursor, order_by: [:age]}
+      cursor = Cursor.encode(%{seed_count: "not-an-int"})
+      params = %{first: 2, after: cursor, order_by: [:seed_count]}
       assert {:ok, _} = validate(params)
     end
 
@@ -1054,13 +1055,13 @@ defmodule Flop.ValidationTest do
 
     test "allows the configured maximum" do
       assert {:ok, %Flop{filters: filters}} =
-               validate(filter_params(20), for: Pet)
+               validate(filter_params(20), for: Fruit)
 
       assert length(filters) == 20
     end
 
     test "rejects more than the configured maximum" do
-      assert {:error, changeset} = validate(filter_params(21), for: Pet)
+      assert {:error, changeset} = validate(filter_params(21), for: Fruit)
 
       assert errors_on(changeset)[:filters] == ["must have at most 20 items"]
     end
@@ -1068,7 +1069,7 @@ defmodule Flop.ValidationTest do
     test "truncates with replace_invalid_params" do
       assert {:ok, %Flop{filters: filters}} =
                validate(filter_params(21),
-                 for: Pet,
+                 for: Fruit,
                  replace_invalid_params: true
                )
 
@@ -1100,7 +1101,7 @@ defmodule Flop.ValidationTest do
 
       for value <- unstorable do
         params = %{filters: [%{field: :name, op: :==, value: value}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
       end
     end
@@ -1115,7 +1116,7 @@ defmodule Flop.ValidationTest do
             {:full_name, :like, nul}
           ] do
         params = %{filters: [%{field: field, op: op, value: value}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
       end
     end
@@ -1130,48 +1131,48 @@ defmodule Flop.ValidationTest do
     test "only allows to filter by fields marked as filterable" do
       # field exists, but is not filterable
 
-      params = %{filters: [%{field: :given_name, op: :==, value: "a"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      params = %{filters: [%{field: :farm_id, op: :==, value: "a"}]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{field: ["is invalid"]}] = errors_on(changeset)[:filters]
 
-      params = %{filters: [%{field: "given_name", op: "==", value: "a"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      params = %{filters: [%{field: "farm_id", op: "==", value: "a"}]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{field: ["is invalid"]}] = errors_on(changeset)[:filters]
 
       # field does not exist
 
       params = %{filters: [%{field: :halloween_costume, value: "Pirate"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{field: ["is invalid"]}] = errors_on(changeset)[:filters]
 
       params = %{filters: [%{field: "honorific", value: "Esquire"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{field: ["is invalid"]}] = errors_on(changeset)[:filters]
 
       # field exists and is filterable
 
-      params = %{filters: [%{field: :species, value: "dog"}]}
+      params = %{filters: [%{field: :name, value: "dog"}]}
 
-      assert {:ok, %Flop{filters: [%{field: :species}]}} =
-               validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{field: :name}]}} =
+               validate(params, for: Fruit)
 
-      params = %{filters: [%{field: "species", value: "dog"}]}
+      params = %{filters: [%{field: "name", value: "dog"}]}
 
-      assert {:ok, %Flop{filters: [%{field: :species}]}} =
-               validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{field: :name}]}} =
+               validate(params, for: Fruit)
     end
 
     test "removes invalid filters with replace_invalid_params" do
       params = %{
         filters: [
-          %{field: :given_name, op: :==, value: "a"},
-          %{field: :species, value: "dog"},
+          %{field: :farm_id, op: :==, value: "a"},
+          %{field: :name, value: "dog"},
           %{field: :halloween_costume, value: "Pirate"}
         ]
       }
 
-      assert {:ok, %Flop{filters: [%{field: :species}]}} =
-               validate(params, for: Pet, replace_invalid_params: true)
+      assert {:ok, %Flop{filters: [%{field: :name}]}} =
+               validate(params, for: Fruit, replace_invalid_params: true)
     end
 
     test "removes malformed filters with replace_invalid_params" do
@@ -1198,20 +1199,22 @@ defmodule Flop.ValidationTest do
     end
 
     test "validates filter operator for custom filter if option is set" do
-      params = %{filters: [%{field: :custom, op: :==, value: "b"}]}
-      assert {:ok, %Flop{filters: [%{op: :==}]}} = validate(params, for: Pet)
+      params = %{filters: [%{field: :filter_callback, op: :==, value: "b"}]}
 
-      params = %{filters: [%{field: :custom, op: :>, value: "b"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{op: :==}]}} =
+               validate(params, for: CustomFieldPet)
+
+      params = %{filters: [%{field: :filter_callback, op: :>, value: "b"}]}
+      assert {:error, changeset} = validate(params, for: CustomFieldPet)
       assert errors_on(changeset)[:filters] == [%{op: ["is invalid"]}]
     end
 
     test "does not validate operators for custom filter without option" do
       params = %{filters: [%{field: :reverse_name, op: :==, value: "b"}]}
-      assert {:ok, %Flop{filters: [%{op: :==}]}} = validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{op: :==}]}} = validate(params, for: Fruit)
 
       params = %{filters: [%{field: :reverse_name, op: :>, value: "b"}]}
-      assert {:ok, %Flop{filters: [%{op: :>}]}} = validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{op: :>}]}} = validate(params, for: Fruit)
     end
 
     test "does not cast filters if filtering is disabled" do
@@ -1221,45 +1224,47 @@ defmodule Flop.ValidationTest do
 
     test "validates filter value for normal string fields" do
       params = %{filters: [%{field: :name, value: "Hanna"}]}
-      assert {:ok, %{filters: [%{value: "Hanna"}]}} = validate(params, for: Pet)
+
+      assert {:ok, %{filters: [%{value: "Hanna"}]}} =
+               validate(params, for: Fruit)
 
       params = %{filters: [%{field: :name, value: 2}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "validates filter value for normal integer fields" do
-      params = %{filters: [%{field: :age, value: "5"}]}
-      assert {:ok, %Flop{filters: [%{value: 5}]}} = validate(params, for: Pet)
+      params = %{filters: [%{field: :seed_count, value: "5"}]}
+      assert {:ok, %Flop{filters: [%{value: 5}]}} = validate(params, for: Fruit)
 
-      params = %{filters: [%{field: :age, value: "8y"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      params = %{filters: [%{field: :seed_count, value: "8y"}]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "validates filter value for integer primary keys" do
       params = %{filters: [%{field: :id, value: "1"}]}
-      assert {:ok, %Flop{filters: [%{value: 1}]}} = validate(params, for: Pet)
+      assert {:ok, %Flop{filters: [%{value: 1}]}} = validate(params, for: Thing)
 
       params = %{filters: [%{field: :id, value: "foo"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Thing)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "casts filter values for in/not_in operators as arrays" do
       for op <- [:in, :not_in] do
-        params = %{filters: [%{field: :age, op: op, value: 5}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        params = %{filters: [%{field: :seed_count, op: op, value: 5}]}
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
 
-        params = %{filters: [%{field: :age, op: op, value: [5]}]}
-        assert {:ok, %{filters: [%{value: [5]}]}} = validate(params, for: Pet)
+        params = %{filters: [%{field: :seed_count, op: op, value: [5]}]}
+        assert {:ok, %{filters: [%{value: [5]}]}} = validate(params, for: Fruit)
 
-        params = %{filters: [%{field: :age, op: op, value: ["5"]}]}
-        assert {:ok, %{filters: [%{value: [5]}]}} = validate(params, for: Pet)
+        params = %{filters: [%{field: :seed_count, op: op, value: ["5"]}]}
+        assert {:ok, %{filters: [%{value: [5]}]}} = validate(params, for: Fruit)
 
-        params = %{filters: [%{field: :age, value: ["five"]}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        params = %{filters: [%{field: :seed_count, value: ["five"]}]}
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
       end
     end
@@ -1267,72 +1272,78 @@ defmodule Flop.ValidationTest do
     test "casts filter values for contains/not_contains as inner type" do
       for op <- [:contains, :not_contains] do
         params = %{filters: [%{field: :tags, op: op, value: "a"}]}
-        assert {:ok, %{filters: [%{value: "a"}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: "a"}]}} = validate(params, for: Fruit)
 
         params = %{filters: [%{field: :tags, op: op, value: 5}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
 
         params = %{filters: [%{field: :tags, op: op, value: ["5"]}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
       end
     end
 
     test "casts filter values for compound fields as strings" do
       params = %{filters: [%{field: :full_name, op: :=~, value: "Carl"}]}
-      assert {:ok, %{filters: [%{value: "Carl"}]}} = validate(params, for: Pet)
+
+      assert {:ok, %{filters: [%{value: "Carl"}]}} =
+               validate(params, for: Fruit)
 
       params = %{filters: [%{field: :full_name, op: :=~, value: 2}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "cast filter value for join fields with binding option" do
-      params = %{filters: [%{field: :owner_name, value: "Harry"}]}
-      assert {:ok, %{filters: [%{value: "Harry"}]}} = validate(params, for: Pet)
+      params = %{filters: [%{field: :farm_name, value: "Harry"}]}
 
-      params = %{filters: [%{field: :owner_name, value: 5}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:ok, %{filters: [%{value: "Harry"}]}} =
+               validate(params, for: Fruit)
+
+      params = %{filters: [%{field: :farm_name, value: 5}]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "casts any filter value for join fields without binding option" do
-      params = %{filters: [%{field: :owner_age, value: 5}]}
-      assert {:ok, %Flop{filters: [%{value: 5}]}} = validate(params, for: Pet)
+      params = %{filters: [%{field: :farm_acreage, value: 5}]}
+      assert {:ok, %Flop{filters: [%{value: 5}]}} = validate(params, for: Fruit)
 
-      params = %{filters: [%{field: :owner_age, value: "five"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      params = %{filters: [%{field: :farm_acreage, value: "five"}]}
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
     test "casts filter value (i)like_and/or as string or array of strings" do
       for op <- [:like_and, :like_or, :ilike_and, :ilike_or] do
         params = %{filters: [%{field: :name, op: op, value: "a"}]}
-        assert {:ok, %{filters: [%{value: "a"}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: "a"}]}} = validate(params, for: Fruit)
 
         params = %{filters: [%{field: :name, op: op, value: ["a"]}]}
-        assert {:ok, %{filters: [%{value: ["a"]}]}} = validate(params, for: Pet)
+
+        assert {:ok, %{filters: [%{value: ["a"]}]}} =
+                 validate(params, for: Fruit)
 
         params = %{filters: [%{field: :name, op: op, value: 5}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
 
         params = %{filters: [%{field: :name, op: op, value: [5]}]}
-        assert {:error, changeset} = validate(params, for: Pet)
+        assert {:error, changeset} = validate(params, for: Fruit)
         assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
       end
     end
 
     test "casts filter values for empty/not_empty operators as booleans" do
       params = %{filters: [%{field: :name, op: :empty, value: "true"}]}
-      assert {:ok, %{filters: [%{value: true}]}} = validate(params, for: Pet)
+      assert {:ok, %{filters: [%{value: true}]}} = validate(params, for: Fruit)
 
       params = %{filters: [%{field: :name, op: "not_empty", value: "false"}]}
-      assert {:ok, %{filters: [%{value: false}]}} = validate(params, for: Pet)
+      assert {:ok, %{filters: [%{value: false}]}} = validate(params, for: Fruit)
 
       params = %{filters: [%{field: :name, op: :empty, value: "maybe"}]}
-      assert {:error, changeset} = validate(params, for: Pet)
+      assert {:error, changeset} = validate(params, for: Fruit)
       assert [%{value: ["is invalid"]}] = errors_on(changeset)[:filters]
     end
 
@@ -1361,7 +1372,7 @@ defmodule Flop.ValidationTest do
 
       for value <- empty_values, op <- ops do
         params = %{filters: [%{field: :name, op: op, value: value}]}
-        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Fruit)
       end
 
       empty_values = [nil, "", " "]
@@ -1369,7 +1380,7 @@ defmodule Flop.ValidationTest do
 
       for value <- empty_values, op <- ops do
         params = %{filters: [%{field: :tags, op: op, value: value}]}
-        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Fruit)
       end
 
       empty_values = [nil, "", " "]
@@ -1377,7 +1388,7 @@ defmodule Flop.ValidationTest do
 
       for value <- empty_values, op <- ops do
         params = %{filters: [%{field: :name, op: op, value: value}]}
-        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: nil}]}} = validate(params, for: Fruit)
       end
 
       empty_values = [[nil], [""], [" "]]
@@ -1385,7 +1396,7 @@ defmodule Flop.ValidationTest do
 
       for value <- empty_values, op <- ops do
         params = %{filters: [%{field: :name, op: op, value: value}]}
-        assert {:ok, %{filters: [%{value: []}]}} = validate(params, for: Pet)
+        assert {:ok, %{filters: [%{value: []}]}} = validate(params, for: Fruit)
       end
     end
 

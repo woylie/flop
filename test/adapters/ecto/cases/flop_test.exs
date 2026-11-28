@@ -13,17 +13,39 @@ defmodule Flop.Adapters.Ecto.FlopTest do
   import Flop.Generators
   import Flop.TestUtil
 
+  alias __MODULE__.BinaryFields
   alias __MODULE__.TestProvider
   alias Flop.Filter
   alias Flop.Meta
   alias Flop.Repo
+  alias MyApp.BinaryIdArray
   alias MyApp.CustomFieldPet
   alias MyApp.Event
   alias MyApp.Fruit
   alias MyApp.Owner
   alias MyApp.Pet
 
-  @pet_count_range 1..200
+  @fruit_count_range 1..200
+
+  @scalar_types [
+    :boolean,
+    :date,
+    :decimal,
+    :enum,
+    :integer,
+    :naive_datetime,
+    :string,
+    :time,
+    :uuid
+  ]
+
+  @listable_types @scalar_types -- [:boolean]
+
+  @ordered_types @scalar_types -- [:boolean, :enum]
+
+  @field_kinds [:normal, :join, :field_dynamic]
+
+  @pattern_field_kinds [:compound | @field_kinds]
 
   defmodule TestProvider do
     use Flop, repo: Flop.Repo, default_limit: 35
@@ -33,6 +55,18 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     use Flop,
       adapter_opts: [repo: Flop.Repo],
       default_limit: 35
+  end
+
+  defmodule BinaryFields do
+    use Ecto.Schema
+    use Flop.Schema
+
+    @flop_options [filterable: [:id, :image], sortable: []]
+
+    @primary_key {:id, :binary_id, autogenerate: true}
+    schema "binary_fields" do
+      field :image, :binary
+    end
   end
 
   defp insert_custom_field_pets(ages) do
@@ -260,9 +294,9 @@ defmodule Flop.Adapters.Ecto.FlopTest do
                    ~r/ordering by a custom field requires a field_dynamic/,
                    fn ->
                      Flop.all(
-                       Pet,
-                       %Flop{order_by: [:custom]},
-                       for: Pet
+                       CustomFieldPet,
+                       %Flop{order_by: [:filter_callback]},
+                       for: CustomFieldPet
                      )
                    end
     end
@@ -497,21 +531,17 @@ defmodule Flop.Adapters.Ecto.FlopTest do
 
   describe "filtering" do
     property "applies equality filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                # all except compound fields
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
                 field <-
-                  member_of([:age, :name, :owner_age, :owner_name, :species]),
-                pet <- member_of(pets),
-                query_value <- pet |> Pet.get_field(field) |> constant(),
-                query_value != "" do
-        expected = filter_items(pets, field, :==, query_value)
+                  filterable_field(Fruit, @field_kinds, @scalar_types),
+                query_value <- filter_value(Fruit, field) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :==, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :==, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
@@ -558,21 +588,17 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "applies inequality filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                # all except compound fields
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
                 field <-
-                  member_of([:age, :name, :owner_age, :owner_name, :species]),
-                pet <- member_of(pets),
-                query_value = Pet.get_field(pet, field),
-                query_value != "" do
-        expected = filter_items(pets, field, :!=, query_value)
+                  filterable_field(Fruit, @field_kinds, @scalar_types),
+                query_value <- filter_value(Fruit, field) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :!=, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :!=, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
@@ -585,175 +611,137 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "applies empty and not_empty filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets =
-                  insert_list_and_sort(pet_count, :pet,
-                    species: fn -> Enum.random([nil, "fox"]) end,
-                    owner: fn ->
-                      build(:owner, name: fn -> Enum.random([nil, "Carl"]) end)
-                    end
-                  ),
-                field <- member_of([:species, :owner_name]),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @field_kinds, @scalar_types),
                 op <- member_of([:empty, :not_empty]) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
         [opposite_op] = [:empty, :not_empty] -- [op]
-        expected = filter_items(pets, field, op)
-        opposite_expected = filter_items(pets, field, opposite_op)
+        expected = filter_items(fruits, field, op)
+        opposite_expected = filter_items(fruits, field, opposite_op)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: true}]
                }) == expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: false}]
                }) == opposite_expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: true}]
                }) == opposite_expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: false}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies empty and not_empty filter with string values" do
-      check all pet_count <- integer(@pet_count_range),
-                pets =
-                  insert_list_and_sort(pet_count, :pet,
-                    species: fn -> Enum.random([nil, "fox"]) end,
-                    owner: fn ->
-                      build(:owner, name: fn -> Enum.random([nil, "Carl"]) end)
-                    end
-                  ),
-                field <- member_of([:species, :owner_name]),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @field_kinds, @scalar_types),
                 op <- member_of([:empty, :not_empty]) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
         [opposite_op] = [:empty, :not_empty] -- [op]
-        expected = filter_items(pets, field, op)
-        opposite_expected = filter_items(pets, field, opposite_op)
+        expected = filter_items(fruits, field, op)
+        opposite_expected = filter_items(fruits, field, opposite_op)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: "true"}]
                }) == expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: "false"}]
                }) == opposite_expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: "true"}]
                }) == opposite_expected
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: "false"}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies empty and not_empty filter to array fields" do
-      check all pet_count <- integer(@pet_count_range),
-                pets =
-                  insert_list_and_sort(pet_count, :pet_with_owner,
-                    tags: fn -> Enum.random([nil, [], ["catdog"]]) end,
-                    owner: fn ->
-                      build(:owner,
-                        tags: fn -> Enum.random([nil, [], ["catlover"]]) end
-                      )
-                    end
-                  ),
-                field <- member_of([:tags, :owner_tags]),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <- filterable_field(Fruit, @field_kinds, [:array]),
                 op <- member_of([:empty, :not_empty]) do
-        [opposite_op] = [:empty, :not_empty] -- [op]
-        expected = filter_items(pets, field, op, true)
-        opposite_expected = filter_items(pets, field, opposite_op, true)
-
-        assert query_pets_with_owners(%{
-                 filters: [%{field: field, op: op, value: true}]
-               }) == expected
-
-        assert query_pets_with_owners(%{
-                 filters: [%{field: field, op: op, value: false}]
-               }) == opposite_expected
-
-        assert query_pets_with_owners(%{
-                 filters: [%{field: field, op: opposite_op, value: true}]
-               }) == opposite_expected
-
-        assert query_pets_with_owners(%{
-                 filters: [%{field: field, op: opposite_op, value: false}]
-               }) == expected
-
         checkin_checkout()
-      end
-    end
-
-    property "applies empty and not_empty filter to map fields" do
-      check all fruit_count <- integer(@pet_count_range),
-                fruits =
-                  insert_list_and_sort(fruit_count, :fruit,
-                    attributes: fn -> Enum.random([nil, %{}, %{"a" => "b"}]) end,
-                    extra: fn -> Enum.random([nil, %{}, %{"a" => "b"}]) end,
-                    owner:
-                      build(:owner,
-                        attributes: fn ->
-                          Enum.random([nil, %{}, %{"a" => "b"}])
-                        end,
-                        extra: fn -> Enum.random([nil, %{}, %{"a" => "b"}]) end
-                      )
-                  ),
-                field <-
-                  member_of([
-                    :attributes,
-                    :extra,
-                    :owner_attributes,
-                    :owner_extra
-                  ]),
-                op <- member_of([:empty, :not_empty]) do
+        fruits = insert_and_sort(fruits)
         [opposite_op] = [:empty, :not_empty] -- [op]
         expected = filter_items(fruits, field, op, true)
         opposite_expected = filter_items(fruits, field, opposite_op, true)
 
-        assert query_fruits_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: true}]
                }) == expected
 
-        assert query_fruits_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: false}]
                }) == opposite_expected
 
-        assert query_fruits_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: true}]
                }) == opposite_expected
 
-        assert query_fruits_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: opposite_op, value: false}]
                }) == expected
+      end
+    end
 
+    property "applies empty and not_empty filter to map fields" do
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <- filterable_field(Fruit, @field_kinds, [:map]),
+                op <- member_of([:empty, :not_empty]) do
         checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        [opposite_op] = [:empty, :not_empty] -- [op]
+        expected = filter_items(fruits, field, op, true)
+        opposite_expected = filter_items(fruits, field, opposite_op, true)
+
+        assert query_fruits_with_farms(%{
+                 filters: [%{field: field, op: op, value: true}]
+               }) == expected
+
+        assert query_fruits_with_farms(%{
+                 filters: [%{field: field, op: op, value: false}]
+               }) == opposite_expected
+
+        assert query_fruits_with_farms(%{
+                 filters: [%{field: field, op: opposite_op, value: true}]
+               }) == opposite_expected
+
+        assert query_fruits_with_farms(%{
+                 filters: [%{field: field, op: opposite_op, value: false}]
+               }) == expected
       end
     end
 
     test "applies empty and not_empty filter to compound fields" do
-      %{id: id1} = insert(:pet, family_name: nil, given_name: nil)
-      %{id: id2} = insert(:pet, family_name: "Fox", given_name: nil)
-      %{id: id3} = insert(:pet, family_name: nil, given_name: "Ada")
+      %{id: id1} = insert(:fruit, name: nil, variety: nil)
+      %{id: id2} = insert(:fruit, name: "Apple", variety: nil)
+      %{id: id3} = insert(:fruit, name: nil, variety: "Gala")
+      both_set = Enum.sort([id2, id3])
 
       for {op, value, expected} <- [
             {:empty, true, [id1]},
-            {:empty, false, [id2, id3]},
-            {:not_empty, true, [id2, id3]},
+            {:empty, false, both_set},
+            {:not_empty, true, both_set},
             {:not_empty, false, [id1]}
           ] do
-        pets =
-          query_pets_with_owners(%{
+        fruits =
+          query_fruits_with_farms(%{
             filters: [%{field: :full_name, op: op, value: value}]
           })
 
-        assert Enum.map(pets, & &1.id) == expected
+        assert Enum.map(fruits, & &1.id) == expected
       end
     end
 
@@ -773,19 +761,18 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "applies like filter", %{ecto_adapter: ecto_adapter} do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- substring(value) do
-        expected = filter_items(pets, field, :like, query_value, ecto_adapter)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(substring(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :like, query_value, ecto_adapter)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :like, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
@@ -930,310 +917,320 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "applies not like filter", %{ecto_adapter: ecto_adapter} do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- substring(value) do
-        expected =
-          filter_items(pets, field, :not_like, query_value, ecto_adapter)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(substring(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
 
-        assert query_pets_with_owners(%{
+        expected =
+          filter_items(fruits, field, :not_like, query_value, ecto_adapter)
+
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :not_like, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies ilike filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
                 op <- member_of([:=~, :ilike]),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- substring(value) do
-        expected = filter_items(pets, field, :ilike, query_value)
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(substring(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :ilike, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies not ilike filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- substring(value) do
-        expected = filter_items(pets, field, :not_ilike, query_value)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(substring(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :not_ilike, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :not_ilike, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies like_and filter", %{ecto_adapter: ecto_adapter} do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                search_text_or_list <- search_text_or_list(value) do
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                search_text_or_list <-
+                  random_case(search_text_or_list(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+
         expected =
           filter_items(
-            pets,
+            fruits,
             field,
             :like_and,
             search_text_or_list,
             ecto_adapter
           )
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :like_and, value: search_text_or_list}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies like_or filter", %{ecto_adapter: ecto_adapter} do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                search_text_or_list <- search_text_or_list(value) do
-        expected =
-          filter_items(pets, field, :like_or, search_text_or_list, ecto_adapter)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                search_text_or_list <-
+                  random_case(search_text_or_list(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
 
-        assert query_pets_with_owners(%{
+        expected =
+          filter_items(
+            fruits,
+            field,
+            :like_or,
+            search_text_or_list,
+            ecto_adapter
+          )
+
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :like_or, value: search_text_or_list}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies ilike_and filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                search_text_or_list <- search_text_or_list(value) do
-        expected = filter_items(pets, field, :ilike_and, search_text_or_list)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                search_text_or_list <-
+                  random_case(search_text_or_list(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :ilike_and, search_text_or_list)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :ilike_and, value: search_text_or_list}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies ilike_or filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                search_text_or_list <- search_text_or_list(value) do
-        expected = filter_items(pets, field, :ilike_or, search_text_or_list)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                search_text_or_list <-
+                  random_case(search_text_or_list(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :ilike_or, search_text_or_list)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :ilike_or, value: search_text_or_list}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies starts_with filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- prefix(value) do
-        expected = filter_items(pets, field, :starts_with, query_value)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(prefix(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :starts_with, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :starts_with, value: query_value}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies ends_with filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- filterable_pet_field(:string),
-                pet <- member_of(pets),
-                value = Pet.get_field(pet, field),
-                query_value <- suffix(value) do
-        expected = filter_items(pets, field, :ends_with, query_value)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @pattern_field_kinds, [:string]),
+                value <- filter_value(Fruit, field),
+                query_value <- random_case(suffix(value)) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :ends_with, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :ends_with, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies lte, lt, gt and gte filters" do
-      check all pet_count <- integer(@pet_count_range),
-                pets =
-                  pet_count
-                  |> insert_list(:pet_downcase, owner: fn -> build(:owner) end)
-                  |> Enum.sort_by(& &1.id),
-                field <- member_of([:age, :name, :owner_age]),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @field_kinds, @ordered_types),
                 op <- one_of([:<=, :<, :>, :>=]),
-                query_value <- compare_value_by_field(field) do
-        expected = filter_items(pets, field, op, query_value)
+                query_value <- filter_value(Fruit, field) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, op, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: op, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies :in operator" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- member_of([:age, :name, :owner_age]),
-                values = Enum.map(pets, &Map.get(&1, field)),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @field_kinds, @listable_types),
                 query_value <-
-                  list_of(one_of([member_of(values), value_by_field(field)]),
-                    max_length: 5
-                  ) do
-        expected = filter_items(pets, field, :in, query_value)
+                  list_of(filter_value(Fruit, field), max_length: 5) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :in, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :in, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies :not_in operator" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- member_of([:age, :name, :owner_age]),
-                values = Enum.map(pets, &Map.get(&1, field)),
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <-
+                  filterable_field(Fruit, @field_kinds, @listable_types),
                 query_value <-
-                  list_of(one_of([member_of(values), value_by_field(field)]),
-                    max_length: 5
-                  ) do
-        expected = filter_items(pets, field, :not_in, query_value)
+                  list_of(filter_value(Fruit, field), max_length: 5) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :not_in, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :not_in, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "applies :contains operator" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- member_of([:tags, :owner_tags]),
-                values = Enum.flat_map(pets, &Pet.get_field(&1, field)),
-                query_value <- member_of(values) do
-        expected = filter_items(pets, field, :contains, query_value)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                field <- filterable_field(Fruit, @field_kinds, [:array]),
+                query_value <- filter_value(Fruit, field) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :contains, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [%{field: field, op: :contains, value: query_value}]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
-    property "applies :not_contains operator" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                field <- member_of([:tags, :owner_tags]),
-                values = Enum.flat_map(pets, &Pet.get_field(&1, field)),
-                query_value <- member_of(values) do
-        expected = filter_items(pets, field, :not_contains, query_value)
+    property "applies :not_contains operator", %{ecto_adapter: ecto_adapter} do
+      check all fruits <-
+                  list_of_fruits(
+                    length: @fruit_count_range,
+                    null_arrays: ecto_adapter != :sqlite
+                  ),
+                field <- filterable_field(Fruit, @field_kinds, [:array]),
+                query_value <- filter_value(Fruit, field) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, field, :not_contains, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: field, op: :not_contains, value: query_value}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     property "custom field filter" do
-      check all pet_count <- integer(@pet_count_range),
-                pets = insert_list_and_sort(pet_count, :pet_with_owner),
-                values = Enum.map(pets, &String.reverse(&1.name)),
-                query_value <- member_of(values) do
-        expected = filter_items(pets, :name, :==, query_value)
+      check all fruits <- list_of_fruits(length: @fruit_count_range),
+                query_value <- filter_value(Fruit, :reverse_name) do
+        checkin_checkout()
+        fruits = insert_and_sort(fruits)
+        expected = filter_items(fruits, :name, :==, query_value)
 
-        assert query_pets_with_owners(%{
+        assert query_fruits_with_farms(%{
                  filters: [
                    %{field: :reverse_name, op: :==, value: query_value}
                  ]
                }) == expected
-
-        checkin_checkout()
       end
     end
 
     test "filtering with custom fields" do
-      pets = insert_list_and_sort(1, :pet_with_owner)
+      pet = Repo.insert!(%CustomFieldPet{name: "Rosa"})
 
       assert [] =
-               query_pets_with_owners(%{
-                 filters: [
-                   %{field: :custom, op: :==, value: "some_value"}
-                 ]
-               })
+               Flop.all(
+                 CustomFieldPet,
+                 %Flop{
+                   filters: [
+                     %Filter{
+                       field: :filter_callback,
+                       op: :==,
+                       value: "some_value"
+                     }
+                   ]
+                 },
+                 for: CustomFieldPet
+               )
 
       receive do
         {:filter, filter} ->
           assert filter ==
-                   {%Flop.Filter{field: :custom, op: :==, value: "some_value"},
-                    [some: :options]}
+                   {%Flop.Filter{
+                      field: :filter_callback,
+                      op: :==,
+                      value: "some_value"
+                    }, [some: :options]}
       end
 
-      assert ^pets =
-               query_pets_with_owners(
-                 %{
+      assert [^pet] =
+               Flop.all(
+                 CustomFieldPet,
+                 %Flop{
                    filters: [
-                     %{field: :custom, op: :==, value: "some_other_value"}
+                     %Filter{
+                       field: :filter_callback,
+                       op: :==,
+                       value: "some_other_value"
+                     }
                    ]
                  },
+                 for: CustomFieldPet,
                  extra_opts: [other: :options]
                )
 
@@ -1241,7 +1238,7 @@ defmodule Flop.Adapters.Ecto.FlopTest do
         {:filter, filter} ->
           assert filter ==
                    {%Flop.Filter{
-                      field: :custom,
+                      field: :filter_callback,
                       op: :==,
                       value: "some_other_value"
                     }, [other: :options, some: :options]}
@@ -1636,13 +1633,13 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     test "rejects the pattern operators on binary and binary_id fields" do
-      insert(:fruit, image: "hello world")
-
       for {field, value} <- [id: "8160644c", image: "lo wo"],
           op <- [:=~, :like, :ilike, :starts_with, :contains] do
         flop = %{filters: [%{field: field, op: op, value: value}]}
 
-        assert {:error, meta} = Flop.validate_and_run(Fruit, flop, for: Fruit)
+        assert {:error, meta} =
+                 Flop.validate_and_run(BinaryFields, flop, for: BinaryFields)
+
         assert [filter_errors] = meta.errors[:filters]
         assert [{"is invalid", _}] = filter_errors[:op]
       end
@@ -1654,27 +1651,29 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     test "validates filter value for an array of binary_ids", %{
       ecto_adapter: ecto_adapter
     } do
-      fruit_ids = Enum.map(1..3, fn _ -> Ecto.UUID.generate() end)
-      %{id: binary_id} = insert(:fruit, references: fruit_ids)
+      ids = Enum.map(1..3, fn _ -> Ecto.UUID.generate() end)
+      %{id: id} = Repo.insert!(%BinaryIdArray{ids: ids})
 
-      flop = %{
-        filters: [%{field: :references, value: hd(fruit_ids), op: :contains}]
-      }
+      flop = %{filters: [%{field: :ids, value: hd(ids), op: :contains}]}
 
-      assert {:ok, {[%Fruit{id: ^binary_id}], %Flop.Meta{}}} =
-               Flop.validate_and_run(Fruit, flop, for: Fruit)
+      assert {:ok, {[%BinaryIdArray{id: ^id}], %Flop.Meta{}}} =
+               Flop.validate_and_run(BinaryIdArray, flop, for: BinaryIdArray)
 
-      flop = %{filters: [%{field: :references, value: "foo", op: :contains}]}
+      flop = %{filters: [%{field: :ids, value: "foo", op: :contains}]}
 
       # only SQLite casts binary_id as a raw binary; the others use Ecto.UUID
       case ecto_adapter do
         :sqlite ->
           assert {:ok, {[], %Flop.Meta{}}} =
-                   Flop.validate_and_run(Fruit, flop, for: Fruit)
+                   Flop.validate_and_run(BinaryIdArray, flop,
+                     for: BinaryIdArray
+                   )
 
         _ ->
           assert {:error, meta} =
-                   Flop.validate_and_run(Fruit, flop, for: Fruit)
+                   Flop.validate_and_run(BinaryIdArray, flop,
+                     for: BinaryIdArray
+                   )
 
           assert meta.errors == [filters: [[value: [{"is invalid", []}]]]]
       end
@@ -1735,112 +1734,112 @@ defmodule Flop.Adapters.Ecto.FlopTest do
 
   describe "cursor pagination" do
     property "querying cursor by cursor forward includes all items in order" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields) do
         checkin_checkout()
 
-        # insert pets into DB, retrieve them so we have the IDs
-        Enum.each(pets, &Repo.insert!(&1))
+        # insert fruits into DB, retrieve them so we have the IDs
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        pets =
+        fruits =
           Flop.all(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
 
-        # retrieve first cursor, ensure returned pet matches first one in list
-        [first_pet | remaining_pets] = pets
+        # retrieve first cursor, ensure returned fruit matches first one in list
+        [first_fruit | remaining_fruits] = fruits
 
-        {:ok, {[returned_pet], %Meta{end_cursor: cursor}}} =
+        {:ok, {[returned_fruit], %Meta{end_cursor: cursor}}} =
           Flop.validate_and_run(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{
               first: 1,
               order_by: cursor_fields,
               order_directions: directions
             },
-            for: Pet
+            for: Fruit
           )
 
-        assert returned_pet == first_pet
+        assert returned_fruit == first_fruit
 
-        # iterate over remaining pets, query DB cursor by cursor
-        {reversed_returned_pets, last_cursor} =
+        # iterate over remaining fruits, query DB cursor by cursor
+        {reversed_returned_fruits, last_cursor} =
           Enum.reduce(
-            remaining_pets,
-            {[first_pet], cursor},
-            fn _current_pet, {pet_list, cursor} ->
+            remaining_fruits,
+            {[first_fruit], cursor},
+            fn _current_fruit, {pet_list, cursor} ->
               assert {:ok,
-                      {[returned_pet],
+                      {[returned_fruit],
                        %Meta{
                          end_cursor: new_cursor,
                          flop: %Flop{decoded_cursor: nil}
                        }}} =
                        Flop.validate_and_run(
-                         pets_with_owners_query(),
+                         fruits_with_farms_query(),
                          %Flop{
                            first: 1,
                            after: cursor,
                            order_by: cursor_fields,
                            order_directions: directions
                          },
-                         for: Pet
+                         for: Fruit
                        )
 
-              {[returned_pet | pet_list], new_cursor}
+              {[returned_fruit | pet_list], new_cursor}
             end
           )
 
         # ensure the accumulated list matches the manually sorted list
-        returned_pets = Enum.reverse(reversed_returned_pets)
+        returned_fruits = Enum.reverse(reversed_returned_fruits)
 
-        assert returned_pets == pets
+        assert returned_fruits == fruits
 
         # ensure nothing comes after the last cursor
         assert {:ok, {[], %Meta{end_cursor: nil}}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: 1,
                      after: last_cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "querying all items returns same list forward and backward" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
-        pet_count = length(pets)
+        Enum.each(fruits, &Repo.insert!(&1))
+        fruit_count = length(fruits)
 
         {:ok, {with_first, _meta}} =
           Flop.validate_and_run(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{
-              first: pet_count,
+              first: fruit_count,
               order_by: cursor_fields,
               order_directions: directions
             },
-            for: Pet
+            for: Fruit
           )
 
         {:ok, {with_last, _meta}} =
           Flop.validate_and_run(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{
-              last: pet_count,
+              last: fruit_count,
               order_by: cursor_fields,
               order_directions: directions
             },
-            for: Pet
+            for: Fruit
           )
 
         assert with_first == with_last
@@ -1848,345 +1847,353 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "querying cursor by cursor backward includes all items in order" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields) do
         checkin_checkout()
 
-        # insert pets into DB, retrieve them so we have the IDs
-        Enum.each(pets, &Repo.insert!(&1))
+        # insert fruits into DB, retrieve them so we have the IDs
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        pets =
+        fruits =
           Flop.all(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
 
-        pets = Enum.reverse(pets)
+        fruits = Enum.reverse(fruits)
 
-        # retrieve last cursor, ensure returned pet matches last one in list
-        [last_pet | remaining_pets] = pets
+        # retrieve last cursor, ensure returned fruit matches last one in list
+        [last_fruit | remaining_fruits] = fruits
 
-        {:ok, {[returned_pet], %Meta{end_cursor: cursor}}} =
+        {:ok, {[returned_fruit], %Meta{end_cursor: cursor}}} =
           Flop.validate_and_run(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{
               last: 1,
               order_by: cursor_fields,
               order_directions: directions
             },
-            for: Pet
+            for: Fruit
           )
 
-        assert returned_pet == last_pet
+        assert returned_fruit == last_fruit
 
-        # iterate over remaining pets, query DB cursor by cursor
-        {reversed_returned_pets, last_cursor} =
+        # iterate over remaining fruits, query DB cursor by cursor
+        {reversed_returned_fruits, last_cursor} =
           Enum.reduce(
-            remaining_pets,
-            {[last_pet], cursor},
-            fn _current_pet, {pet_list, cursor} ->
-              assert {:ok, {[returned_pet], %Meta{end_cursor: new_cursor}}} =
+            remaining_fruits,
+            {[last_fruit], cursor},
+            fn _current_fruit, {pet_list, cursor} ->
+              assert {:ok, {[returned_fruit], %Meta{end_cursor: new_cursor}}} =
                        Flop.validate_and_run(
-                         pets_with_owners_query(),
+                         fruits_with_farms_query(),
                          %Flop{
                            last: 1,
                            before: cursor,
                            order_by: cursor_fields,
                            order_directions: directions
                          },
-                         for: Pet
+                         for: Fruit
                        )
 
-              {[returned_pet | pet_list], new_cursor}
+              {[returned_fruit | pet_list], new_cursor}
             end
           )
 
         # ensure the accumulated list matches the manually sorted list
-        returned_pets = Enum.reverse(reversed_returned_pets)
-        assert returned_pets == pets
+        returned_fruits = Enum.reverse(reversed_returned_fruits)
+        assert returned_fruits == fruits
 
         # ensure nothing comes after the last cursor
         assert {:ok, {[], %Meta{end_cursor: nil}}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      last: 1,
                      before: last_cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_previous_page? is false without after and last" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                first <- integer(1..(length(pets) + 1)) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                first <- integer(1..(length(fruits) + 1)) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
         assert {_, %Meta{has_previous_page?: false}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: first,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_previous_page? is true with after" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                first <- integer(1..(length(pets) + 1)),
-                cursor_pet <- member_of(pets) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                first <- integer(1..(length(fruits) + 1)),
+                cursor_fruit <- member_of(fruits) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field ->
-            {field, Pet.get_field(cursor_pet, field)}
-          end)
+          cursor_fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_previous_page?: true}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: first,
                      after: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_previous_page? is true with last set and items left" do
-      check all pets <- uniq_list_of_pets(length: 3..50),
-                pet_count = length(pets),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                last <- integer(1..(pet_count - 2)),
-                cursor_index <- integer((last + 1)..(pet_count - 1)) do
+      check all fruits <- list_of_fruits(length: 3..50),
+                fruit_count = length(fruits),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                last <- integer(1..(fruit_count - 2)),
+                cursor_index <- integer((last + 1)..(fruit_count - 1)) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        # retrieve ordered pets
-        pets =
+        # retrieve ordered fruits
+        fruits =
           Flop.all(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
 
         # retrieve cursor
-        pet = Enum.at(pets, cursor_index)
+        fruit = Enum.at(fruits, cursor_index)
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field -> {field, Pet.get_field(pet, field)} end)
+          fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_previous_page?: true}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      last: last,
                      before: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_previous_page? is false with last set and no items left" do
-      check all pets <- uniq_list_of_pets(length: 3..50),
-                pet_count = length(pets),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
+      check all fruits <- list_of_fruits(length: 3..50),
+                fruit_count = length(fruits),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
                 # include test with limits greater than item count
-                last <- integer(1..(pet_count + 20)),
-                cursor_index <- integer(0..min(pet_count - 1, last)) do
+                last <- integer(1..(fruit_count + 20)),
+                cursor_index <- integer(0..min(fruit_count - 1, last)) do
         checkin_checkout()
 
-        # insert pets
-        Enum.each(pets, &Repo.insert!(&1))
+        # insert fruits
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        # retrieve ordered pets
-        pets =
+        # retrieve ordered fruits
+        fruits =
           Flop.all(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
 
         # retrieve cursor
-        pet = Enum.at(pets, cursor_index)
+        fruit = Enum.at(fruits, cursor_index)
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field -> {field, Pet.get_field(pet, field)} end)
+          fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_previous_page?: false}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      last: last,
                      before: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_next_page? is false without first and before" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                last <- integer(1..(length(pets) + 1)) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                last <- integer(1..(length(fruits) + 1)) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
         assert {_, %Meta{has_next_page?: false}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      last: last,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_next_page? is true with before" do
-      check all pets <- uniq_list_of_pets(length: 1..25),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                last <- integer(1..(length(pets) + 1)),
-                cursor_pet <- member_of(pets) do
+      check all fruits <- list_of_fruits(length: 1..25),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                last <- integer(1..(length(fruits) + 1)),
+                cursor_fruit <- member_of(fruits) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field ->
-            {field, Pet.get_field(cursor_pet, field)}
-          end)
+          cursor_fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_next_page?: true}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      last: last,
                      before: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_next_page? is true with first set and items left" do
-      check all pets <- uniq_list_of_pets(length: 3..50),
-                pet_count = length(pets),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
-                first <- integer(1..(pet_count - 2)),
-                cursor_index <- integer((first + 1)..(pet_count - 1)) do
+      check all fruits <- list_of_fruits(length: 3..50),
+                fruit_count = length(fruits),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
+                first <- integer(1..(fruit_count - 2)),
+                cursor_index <- integer((first + 1)..(fruit_count - 1)) do
         checkin_checkout()
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        # retrieve ordered pets
-        pets =
-          pets_with_owners_query()
+        # retrieve ordered fruits
+        fruits =
+          fruits_with_farms_query()
           |> Flop.all(
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
           |> Enum.reverse()
 
         # retrieve cursor
-        pet = Enum.at(pets, cursor_index)
+        fruit = Enum.at(fruits, cursor_index)
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field -> {field, Pet.get_field(pet, field)} end)
+          fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_next_page?: true}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: first,
                      after: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
 
     property "has_next_page? is false with first set and no items left" do
-      check all pet_count <- integer(3..50),
-                pets <- uniq_list_of_pets(length: pet_count..pet_count),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}),
+      check all fruit_count <- integer(3..50),
+                fruits <- list_of_fruits(length: fruit_count..fruit_count),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields),
                 # include test with limits greater than item count
-                first <- integer(1..(pet_count + 20)),
+                first <- integer(1..(fruit_count + 20)),
                 cursor_index <-
-                  integer(max(0, pet_count - first)..(pet_count - 1)) do
+                  integer(max(0, fruit_count - first)..(fruit_count - 1)) do
         checkin_checkout()
 
-        Enum.each(pets, &Repo.insert!(&1))
+        Enum.each(fruits, &Repo.insert!(&1))
 
-        # retrieve ordered pets
-        pets =
+        # retrieve ordered fruits
+        fruits =
           Flop.all(
-            pets_with_owners_query(),
+            fruits_with_farms_query(),
             %Flop{order_by: cursor_fields, order_directions: directions},
-            for: Pet
+            for: Fruit
           )
 
         # retrieve cursor
-        pet = Enum.at(pets, cursor_index)
+        fruit = Enum.at(fruits, cursor_index)
 
         cursor =
-          cursor_fields
-          |> Enum.into(%{}, fn field -> {field, Pet.get_field(pet, field)} end)
+          fruit
+          |> Flop.Cursor.get_cursor_from_node(cursor_fields ++ [:id],
+            for: Fruit
+          )
           |> Flop.Cursor.encode()
 
         assert {_, %Meta{has_next_page?: false}} =
                  Flop.validate_and_run!(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: first,
                      after: cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
       end
     end
@@ -2225,40 +2232,40 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "pages past a nil cursor value when using for option" do
-      check all pets <- uniq_list_of_pets(length: 2..2),
-                cursor_fields <- cursor_fields(%Pet{}),
-                directions <- order_directions(%Pet{}) do
+      check all fruits <- list_of_fruits(length: 2..2),
+                cursor_fields <- cursor_fields(%Fruit{}),
+                directions <- order_directions(cursor_fields) do
         checkin_checkout()
 
         # set name fields to nil and insert
-        pets
+        fruits
         |> Enum.map(&Map.update!(&1, :name, fn _ -> nil end))
         |> Enum.each(&Repo.insert!(&1))
 
-        assert {:ok, {[first_pet], %Meta{end_cursor: end_cursor}}} =
+        assert {:ok, {[first_fruit], %Meta{end_cursor: end_cursor}}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: 1,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
 
-        assert {:ok, {[second_pet], _}} =
+        assert {:ok, {[second_fruit], _}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: 1,
                      after: end_cursor,
                      order_by: cursor_fields,
                      order_directions: directions
                    },
-                   for: Pet
+                   for: Fruit
                  )
 
-        assert second_pet.id != first_pet.id
+        assert second_fruit.id != first_fruit.id
       end
     end
 
@@ -2300,19 +2307,19 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     property "pages past a nil cursor value when not using for option" do
-      check all pets <- uniq_list_of_pets(length: 2..2),
-                directions <- order_directions(%Pet{}) do
+      check all fruits <- list_of_fruits(length: 2..2),
+                cursor_fields = [:name, :seed_count, :id],
+                directions <- order_directions(cursor_fields) do
         checkin_checkout()
-        cursor_fields = [:name, :age]
 
         # set name fields to nil and insert
-        pets
+        fruits
         |> Enum.map(&Map.update!(&1, :name, fn _ -> nil end))
         |> Enum.each(&Repo.insert!(&1))
 
-        assert {:ok, {[first_pet], %Meta{end_cursor: end_cursor}}} =
+        assert {:ok, {[first_fruit], %Meta{end_cursor: end_cursor}}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: 1,
                      order_by: cursor_fields,
@@ -2320,9 +2327,9 @@ defmodule Flop.Adapters.Ecto.FlopTest do
                    }
                  )
 
-        assert {:ok, {[second_pet], _}} =
+        assert {:ok, {[second_fruit], _}} =
                  Flop.validate_and_run(
-                   pets_with_owners_query(),
+                   fruits_with_farms_query(),
                    %Flop{
                      first: 1,
                      after: end_cursor,
@@ -2331,7 +2338,7 @@ defmodule Flop.Adapters.Ecto.FlopTest do
                    }
                  )
 
-        assert second_pet.id != first_pet.id
+        assert second_fruit.id != first_fruit.id
       end
     end
 
@@ -2625,28 +2632,28 @@ defmodule Flop.Adapters.Ecto.FlopTest do
     end
 
     test "pages past an association that is nil rather than unloaded" do
-      insert_list(3, :pet, owner: nil)
+      insert_list(3, :fruit, farm: nil)
 
-      pets =
+      fruits =
         page_cursor_by_cursor(
-          pets_with_owners_query(),
-          Pet,
-          [:owner_name],
+          fruits_with_farms_query(),
+          Fruit,
+          [:farm_name],
           :asc
         )
 
-      assert length(pets) == 3
+      assert length(fruits) == 3
     end
 
     test "raises if a custom field without field_dynamic is used" do
-      cursor = Flop.Cursor.encode(%{custom: "a"})
+      cursor = Flop.Cursor.encode(%{filter_callback: "a"})
 
       error =
         assert_raise ArgumentError, fn ->
           Flop.paginate(
-            Pet,
-            %Flop{first: 1, after: cursor, order_by: [:custom]},
-            for: Pet
+            CustomFieldPet,
+            %Flop{first: 1, after: cursor, order_by: [:filter_callback]},
+            for: CustomFieldPet
           )
         end
 

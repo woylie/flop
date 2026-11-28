@@ -16,11 +16,6 @@ defmodule MyApp.Owner do
     ],
     sortable: [:name, :age],
     join_fields: [
-      pet_age: [
-        binding: :pets,
-        field: :age,
-        ecto_type: :integer
-      ],
       pet_mood_as_reference: [
         binding: :pets,
         field: :mood,
@@ -38,7 +33,6 @@ defmodule MyApp.Owner do
           Ecto.ParameterizedType.init(Ecto.Enum, values: [:happy, :playful])
       ]
     ],
-    compound_fields: [age_and_pet_age: [:age, :pet_age]],
     alias_fields: [:pet_count],
     default_pagination_type: :page
   ]

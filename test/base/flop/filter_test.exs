@@ -2,6 +2,7 @@ defmodule Flop.FilterTest do
   use ExUnit.Case, async: true
 
   alias Flop.Filter
+  alias MyApp.CustomFieldPet
   alias MyApp.Pet
 
   doctest Flop.Filter, import: true
@@ -193,7 +194,7 @@ defmodule Flop.FilterTest do
     end
 
     test "returns a list of operators for a custom field with operators" do
-      assert Filter.allowed_operators(Pet, :custom) == [:==]
+      assert Filter.allowed_operators(CustomFieldPet, :filter_callback) == [:==]
     end
 
     test "returns a list of operators for a compound field" do
